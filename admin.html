@@ -2234,16 +2234,64 @@
     }
   });
 
+  /* ── In-page confirm / notice (browser confirm() & alert() are blocked in some
+        embedded browsers, which made Delete silently do nothing) ── */
+  function adminDialog({ title, message, confirmLabel = 'OK', cancelLabel = null, danger = false }) {
+    return new Promise(resolve => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(44,41,39,0.45);padding:16px';
+      const box = document.createElement('div');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.style.cssText = 'background:#fff;border-radius:16px;max-width:420px;width:100%;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,0.2);font-family:inherit;color:#2C2927';
+      const h = document.createElement('div');
+      h.style.cssText = "font-family:'Bagoss','Space Grotesk',sans-serif;font-size:18px;font-weight:600;margin-bottom:8px";
+      h.textContent = title;
+      const m = document.createElement('div');
+      m.style.cssText = 'font-size:14px;line-height:1.5;color:#5c5753;margin-bottom:20px';
+      m.textContent = message;
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+      const done = val => { wrap.remove(); document.removeEventListener('keydown', onKey); resolve(val); };
+      const onKey = e => { if (e.key === 'Escape') done(false); };
+      if (cancelLabel) {
+        const c = document.createElement('button');
+        c.className = 'btn-sm';
+        c.textContent = cancelLabel;
+        c.addEventListener('click', () => done(false));
+        row.appendChild(c);
+      }
+      const ok = document.createElement('button');
+      ok.className = 'btn-sm';
+      ok.textContent = confirmLabel;
+      if (danger) ok.style.cssText = 'background:#c0392b;border-color:#c0392b;color:#fff';
+      ok.addEventListener('click', () => done(true));
+      row.appendChild(ok);
+      box.append(h, m, row);
+      wrap.appendChild(box);
+      wrap.addEventListener('click', e => { if (e.target === wrap) done(false); });
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(wrap);
+      ok.focus();
+    });
+  }
+
   /* ── Delete card ── */
   async function deleteCmsCard(cardId) {
     const card = cmsCards.find(c => c.id === cardId);
     const title = card ? card.title : cardId;
-    if (!confirm(`Delete "${title}"? This cannot be undone and will remove the card from the customer page.`)) return;
+    const yes = await adminDialog({
+      title: 'Delete card?',
+      message: `"${title}" and all its votes will be removed from the customer page. This cannot be undone.`,
+      confirmLabel: 'Delete', cancelLabel: 'Cancel', danger: true,
+    });
+    if (!yes) return;
     // Delete any votes referencing this card first (foreign key constraint)
     const { error: vErr } = await _supabase.from('votes').delete().eq('card_id', cardId);
-    if (vErr) { alert('Delete failed (votes): ' + vErr.message); return; }
-    const { error } = await _supabase.from('cards').delete().eq('id', cardId);
-    if (error) { alert('Delete failed: ' + error.message); return; }
+    if (vErr) { await adminDialog({ title: 'Delete failed', message: 'Votes: ' + vErr.message }); return; }
+    const { data, error } = await _supabase.from('cards').delete().eq('id', cardId).select('id');
+    if (error) { await adminDialog({ title: 'Delete failed', message: error.message }); return; }
+    if (!data || !data.length) { await adminDialog({ title: 'Nothing deleted', message: 'The database didn\'t remove this card. Check you have delete access in Supabase.' }); return; }
     if (activeTab === 'cms') loadCms();
   }
 
